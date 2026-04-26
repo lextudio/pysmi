@@ -1,3 +1,5 @@
+.. current-version: 2.0.0 (managed by bump2version)
+
 Revision 2.0.0, released on Apr 26, 2026
 ----------------------------------------
 

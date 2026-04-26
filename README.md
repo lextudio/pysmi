@@ -19,7 +19,7 @@ from ASN.1 MIBs.
 * Maintains an index of MIB objects over many MIB modules
 * Automatically pulls ASN.1 MIBs from local directories, ZIP archives,
   and HTTP servers
-* 100% Python, works with Python 3.9+
+* 100% Python, works with Python 3.10+
 
 PySMI documentation can be found at [PySMI site](https://www.pysnmp.com/pysmi).
 
