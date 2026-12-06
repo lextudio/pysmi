@@ -67,3 +67,6 @@ exclude = [
 [build-system]
 requires = ["flit_core>=3.9.0"]
 build-backend = "flit_core.buildapi"
+
+[tool.publish]
+remote = "public"
