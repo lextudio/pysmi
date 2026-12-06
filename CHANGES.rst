@@ -1,4 +1,10 @@
-.. current-version: 2.0.0 (managed by bump2version)
+.. current-version: 2.0.1 (managed by bump2version)
+
+Revision 2.0.1, released on Dec 06, 2026
+----------------------------------------
+
+- Fixed printing of objects with string defaults. MIBs compiled earlier must
+  be compiled again to get the fix.
 
 Revision 2.0.0, released on Apr 26, 2026
 ----------------------------------------
