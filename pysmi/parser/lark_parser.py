@@ -51,9 +51,18 @@ FORBIDDEN_WORDS = {
 }
 
 
-_LEGACY_MACRO_RE = re.compile(r"\bMACRO\b(?P<body>.*?)(?P<end>\bEND\b)", re.DOTALL)
-_LEGACY_CHOICE_RE = re.compile(r"\bCHOICE\b(?P<body>.*?)(?P<end>\})", re.DOTALL)
-_LEGACY_EXPORTS_RE = re.compile(r"\bEXPORTS\b(?P<body>[^;]*);", re.DOTALL)
+# Strings and comments are matched first, so that a keyword inside of them does not
+# start a skip.
+_STRING_OR_COMMENT = r'"[^"]*"|--[^\r\n]*'
+_LEGACY_MACRO_RE = re.compile(
+    _STRING_OR_COMMENT + r"|\bMACRO\b(?P<body>.*?)\bEND\b", re.DOTALL
+)
+_LEGACY_CHOICE_RE = re.compile(
+    _STRING_OR_COMMENT + r"|\bCHOICE\b(?P<body>.*?)\}", re.DOTALL
+)
+_LEGACY_EXPORTS_RE = re.compile(
+    _STRING_OR_COMMENT + r"|\bEXPORTS\b(?P<body>[^;]*);", re.DOTALL
+)
 
 
 def _preserve_newlines(text):
@@ -62,18 +71,17 @@ def _preserve_newlines(text):
 
 def _normalize_legacy_lexer_skips(data):
     # Legacy PLY lexer skips from MACRO..END and CHOICE..} before parsing.
-    def _macro_repl(match):
-        return "MACRO" + _preserve_newlines(match.group("body")) + "END"
+    def _skip_body(start, end):
+        def _repl(match):
+            if match.group("body") is None:  # a string or a comment
+                return match.group(0)
+            return start + _preserve_newlines(match.group("body")) + end
 
-    def _choice_repl(match):
-        return "CHOICE" + _preserve_newlines(match.group("body"))
+        return _repl
 
-    def _exports_repl(match):
-        return "EXPORTS" + _preserve_newlines(match.group("body")) + ";"
-
-    data = _LEGACY_MACRO_RE.sub(_macro_repl, data)
-    data = _LEGACY_CHOICE_RE.sub(_choice_repl, data)
-    return _LEGACY_EXPORTS_RE.sub(_exports_repl, data)
+    data = _LEGACY_MACRO_RE.sub(_skip_body("MACRO", "END"), data)
+    data = _LEGACY_CHOICE_RE.sub(_skip_body("CHOICE", ""), data)
+    return _LEGACY_EXPORTS_RE.sub(_skip_body("EXPORTS", ";"), data)
 
 
 _SMI_V2_BOOTSTRAP_GRAMMAR = r"""

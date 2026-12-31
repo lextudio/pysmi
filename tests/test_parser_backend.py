@@ -115,6 +115,91 @@ class ParserBackendTestCase(unittest.TestCase):
 
         self.assertEqual(parser().parse(mib), defaultParser().parse(mib))
 
+    def testParserIgnoresCommentedMacro(self):
+        mib = """
+        TEST-MIB DEFINITIONS ::= BEGIN
+        --  OBJECT-TYPE MACRO ::=
+        --  BEGIN
+        --      TYPE NOTATION ::= "SYNTAX" type(ObjectSyntax)
+        --  END
+        END
+        """
+
+        self.assertEqual(parserFactory()().parse(mib), [("TEST-MIB", None, {}, None)])
+
+    def testParserIgnoresKeywordsInComments(self):
+        template = """
+        TEST-MIB DEFINITIONS ::= BEGIN
+        -- {}
+        IMPORTS mgmt FROM SNMPv2-SMI;
+        testOne OBJECT IDENTIFIER ::= {{ 1 3 }}
+        testTwo OBJECT IDENTIFIER ::= {{ 1 4 }}
+        END
+        """
+        expected = parserFactory()().parse(template.format("plain comment"))
+
+        for keyword in ("MACRO", "CHOICE", "EXPORTS"):
+            with self.subTest(keyword=keyword):
+                ast = parserFactory()().parse(template.format(f"about {keyword}"))
+                self.assertEqual(ast, expected)
+
+    def testParserKeepsKeywordsInStrings(self):
+        template = """
+        TEST-MIB DEFINITIONS ::= BEGIN
+        testOne OBJECT-TYPE
+            SYNTAX INTEGER
+            ACCESS read-only
+            STATUS mandatory
+            DESCRIPTION "{}"
+            ::= {{ 1 3 }}
+        testTwo OBJECT IDENTIFIER ::= {{ 1 4 }}
+        END
+        """
+
+        for text in (
+            "a MACRO x END y",
+            "a CHOICE {x} y",
+            "it EXPORTS x; y",
+            "a CHOICE",
+            "a\n CHOICE {x}\n y",
+        ):
+            with self.subTest(text=text):
+                ast = str(parserFactory()().parse(template.format(text)))
+                self.assertIn(repr(text), ast)
+                self.assertIn("testTwo", ast)
+
+    def testParserSkipsChoiceAfterDashesInString(self):
+        mib = """
+        TEST-MIB DEFINITIONS ::= BEGIN
+        testOne OBJECT-TYPE SYNTAX INTEGER ACCESS read-only STATUS mandatory
+            DESCRIPTION "a -- b" ::= { 1 3 } TestChoice ::= CHOICE { a INTEGER }
+        testTwo OBJECT IDENTIFIER ::= { 1 4 }
+        END
+        """
+
+        _, _, _, declarations = parserFactory()().parse(mib)[0]
+        self.assertIn("a -- b", str(declarations))
+        self.assertIn("testTwo", str(declarations))
+
+    def testParserSkipsMacroAndChoiceAfterComment(self):
+        mib = """
+        TEST-MIB DEFINITIONS ::= BEGIN
+        -- a 5" disk
+        OBJECT-TYPE MACRO ::=
+        BEGIN
+            TYPE NOTATION ::= "SYNTAX" Syntax -- the SMI type
+        END
+        -- a 3" disk
+        TestChoice ::= CHOICE { a INTEGER }
+        testOne OBJECT IDENTIFIER ::= { 1 3 }
+        END
+        """
+
+        for newline in ("\n", "\r\n", "\r"):
+            with self.subTest(newline=newline):
+                ast = parserFactory()().parse(mib.replace("\n", newline))
+                self.assertIn("testOne", str(ast))
+
     def testParserChoiceClauseParity(self):
         parser = parserFactory()
         defaultParser = parserFactory()
