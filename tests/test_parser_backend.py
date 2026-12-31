@@ -2,6 +2,7 @@ import unittest
 
 from pysmi import config, error
 from pysmi.lexer.smi import lexerFactory
+from pysmi.parser.lark_parser import _normalize_legacy_lexer_skips
 from pysmi.parser.smi import parserFactory
 
 
@@ -114,6 +115,129 @@ class ParserBackendTestCase(unittest.TestCase):
         """
 
         self.assertEqual(parser().parse(mib), defaultParser().parse(mib))
+
+    def testLegacySkipIgnoresKeywordsInCommentsAndStrings(self):
+        mib = """
+        TEST-MIB DEFINITIONS ::= BEGIN
+        -- MACRO CHOICE EXPORTS
+        -- OBJECT-TYPE MACRO ::= BEGIN
+        -- END
+        testOne OBJECT-TYPE SYNTAX INTEGER ACCESS read-only STATUS mandatory
+            DESCRIPTION "MACRO x END CHOICE {x} EXPORTS x;" ::= { 1 3 }
+        testTwo OBJECT IDENTIFIER ::= { 1 4 }
+        END
+        """
+        ast = str(parserFactory()().parse(mib))
+        self.assertIn("MACRO x END CHOICE {x} EXPORTS x;", ast)
+        self.assertIn("testTwo", ast)
+
+    def testLegacySkipsRespectCommentsStringsAndNestedBraces(self):
+        mib = """
+        TEST-MIB DEFINITIONS ::= BEGIN
+        EXPORTS -- ;
+          testOne;
+        OBJECT-TYPE MACRO ::= BEGIN
+          -- END
+          TYPE NOTATION ::= "END"
+        END
+        MyChoice ::= CHOICE -- comment before opening brace
+        {
+          one INTEGER { first(1), second(2) }, -- }
+          two OCTET STRING (SIZE (0..10))
+        }
+        testOne OBJECT IDENTIFIER ::= { 1 3 }
+        END
+        """
+        for newline in ("\n", "\r\n", "\r"):
+            with self.subTest(newline=newline):
+                ast = str(parserFactory()().parse(mib.replace("\n", newline)))
+                self.assertIn("testOne", ast)
+                self.assertIn("MyChoice", ast)
+
+    def testLegacySkipPreservesIncompleteConstructsAndLines(self):
+        for keyword, body in (
+            ("MACRO", '"END" -- END'),
+            ("CHOICE", "{ nested { value }"),
+            ("EXPORTS", "-- ;"),
+        ):
+            with self.subTest(keyword=keyword):
+                data = f"prefix\r\n{keyword} {body}\r\n"
+                self.assertEqual(_normalize_legacy_lexer_skips(data), data)
+
+        data = 'MACRO\r\n "END"\n END\rCHOICE { a { b } }'
+        result = _normalize_legacy_lexer_skips(data)
+        self.assertEqual(
+            [c for c in result if c in "\r\n"],
+            [c for c in data if c in "\r\n"],
+        )
+
+    def testLegacySkipRecognizesCommentsAfterNumbers(self):
+        template = """
+        TEST-MIB DEFINITIONS ::= BEGIN
+        testTrap TRAP-TYPE ENTERPRISE foo ::= 1-- {}
+        testValue OBJECT IDENTIFIER ::= {{ 1 3 }}
+        END
+        """
+        for keyword in ("MACRO", "CHOICE", "EXPORTS"):
+            with self.subTest(keyword=keyword):
+                ast = parserFactory(supportSmiV1Keywords=True)().parse(
+                    template.format(keyword)
+                )
+                self.assertIn("testValue", str(ast))
+
+    def testLegacySkipDoesNotConsumeDeclarationAfterBracelessChoice(self):
+        mib = """
+        TEST-MIB DEFINITIONS ::= BEGIN
+        MyChoice ::= CHOICE
+        testValue OBJECT IDENTIFIER ::= { 1 3 }
+        END
+        """
+        self.assertEqual(_normalize_legacy_lexer_skips(mib), mib)
+
+    def testLegacySkipRecognizesCommentsAfterQuotedNumericLiterals(self):
+        for literal in ("'01'H", "'01'h", "'01'B", "'01'b"):
+            with self.subTest(literal=literal):
+                text = f"x ::= {literal}-- MACRO END CHOICE {{ EXPORTS ;\nfoo"
+                self.assertEqual(_normalize_legacy_lexer_skips(text), text)
+                macro = f"MACRO {literal}-- END\n body END after"
+                self.assertEqual(
+                    _normalize_legacy_lexer_skips(macro), "MACRO\n END after"
+                )
+                choice = f"CHOICE {{ {literal}-- }}\n item }} after"
+                self.assertEqual(
+                    _normalize_legacy_lexer_skips(choice), "CHOICE\n  after"
+                )
+
+    def testLegacySkipRecognizesCommentsAfterIdentifiers(self):
+        self.assertEqual(
+            _normalize_legacy_lexer_skips("MACRO x-- END\n body END after"),
+            "MACRO\n END after",
+        )
+        self.assertEqual(
+            _normalize_legacy_lexer_skips("EXPORTS foo-- ;\nbar; after"),
+            "EXPORTS\n; after",
+        )
+        mib = """TEST-MIB DEFINITIONS ::= BEGIN
+        MyChoice ::= CHOICE-- comment
+        { one INTEGER-- }
+          two INTEGER }testValue OBJECT IDENTIFIER ::= { 1 3 }
+        END"""
+        self.assertIn("testValue", str(parserFactory()().parse(mib)))
+        mib = """TEST-MIB DEFINITIONS ::= BEGIN
+        123abc-- comment
+        OBJECT IDENTIFIER ::= { 1 3 }
+        END"""
+        self.assertIn("123abc", str(parserFactory()().parse(mib)))
+
+    def testLegacySkipContinuesAfterBracelessChoice(self):
+        mib = """TEST-MIB DEFINITIONS ::= BEGIN
+        MyChoice ::= CHOICE
+        OBJECT-TYPE MACRO ::= BEGIN TYPE NOTATION ::= "SYNTAX" Syntax END
+        testValue-- comment
+        OBJECT IDENTIFIER ::= { 1 3 }
+        END"""
+        self.assertIn("testValue", str(parserFactory()().parse(mib)))
+        self.assertEqual(_normalize_legacy_lexer_skips("MACRO x END"), "MACRO END")
 
     def testParserChoiceClauseParity(self):
         parser = parserFactory()

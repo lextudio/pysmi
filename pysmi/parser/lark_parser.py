@@ -5,6 +5,7 @@
 # License: https://www.pysnmp.com/pysmi/license.html
 #
 import re
+from itertools import chain
 
 from pysmi import config, error
 from pysmi.parser.base import AbstractParser
@@ -51,9 +52,10 @@ FORBIDDEN_WORDS = {
 }
 
 
-_LEGACY_MACRO_RE = re.compile(r"\bMACRO\b(?P<body>.*?)(?P<end>\bEND\b)", re.DOTALL)
-_LEGACY_CHOICE_RE = re.compile(r"\bCHOICE\b(?P<body>.*?)(?P<end>\})", re.DOTALL)
-_LEGACY_EXPORTS_RE = re.compile(r"\bEXPORTS\b(?P<body>[^;]*);", re.DOTALL)
+_LEGACY_TOKEN_RE = re.compile(
+    r'"[^"]*"|--[^\r\n]*|\'[0-9a-fA-F]*\'[hH]|\'[01]*\'[bB]'
+    r"|[A-Z](?:[A-Za-z0-9]|-(?!-))*|[0-9]*[a-z](?:[A-Za-z0-9]|-(?!-))*|[0-9]+|[{};]"
+)
 
 
 def _preserve_newlines(text):
@@ -61,19 +63,68 @@ def _preserve_newlines(text):
 
 
 def _normalize_legacy_lexer_skips(data):
-    # Legacy PLY lexer skips from MACRO..END and CHOICE..} before parsing.
-    def _macro_repl(match):
-        return "MACRO" + _preserve_newlines(match.group("body")) + "END"
+    # The grammar retains the legacy lexer behavior of ignoring these bodies.
+    # Scan once so delimiters inside comments or strings cannot end a skip.
+    tokens = iter(_LEGACY_TOKEN_RE.finditer(data))
+    parts = []
+    copied = 0
+    previous = None
+    while (token := next(tokens, None)) is not None:
+        kind = token.group()
+        if kind.startswith("--") and previous is not None:
+            prior = previous.group()
+            if (
+                previous.end() == token.start()
+                and prior[0].isalnum()
+                and not prior.isdigit()
+            ):
+                parts.append(data[copied : token.start()])
+                parts.append(" ")
+                copied = token.start()
+        previous = token
+        if kind not in ("MACRO", "CHOICE", "EXPORTS"):
+            continue
 
-    def _choice_repl(match):
-        return "CHOICE" + _preserve_newlines(match.group("body"))
+        depth = 0
+        if kind == "CHOICE":
+            opening = next(tokens, None)
+            lookahead = []
+            while opening is not None and opening.group().startswith("--"):
+                lookahead.append(opening)
+                opening = next(tokens, None)
+            if opening is None or opening.group() != "{":
+                if opening is not None:
+                    lookahead.append(opening)
+                tokens = chain(lookahead, tokens)
+                continue
+            depth = 1
+        for end in tokens:
+            value = end.group()
+            if kind == "CHOICE":
+                if value == "{":
+                    depth += 1
+                elif value == "}" and depth:
+                    depth -= 1
+                    if depth == 0:
+                        break
+            elif value == ("END" if kind == "MACRO" else ";"):
+                break
+        else:
+            # Leave incomplete constructs untouched for the parser to reject.
+            break
 
-    def _exports_repl(match):
-        return "EXPORTS" + _preserve_newlines(match.group("body")) + ";"
+        parts.append(data[copied : token.end()])
+        parts.append(_preserve_newlines(data[token.end() : end.start()]))
+        if kind != "CHOICE":
+            if kind == "MACRO":
+                parts.append(" ")
+            parts.append(end.group())
+        else:
+            parts.append(" ")
+        copied = end.end()
 
-    data = _LEGACY_MACRO_RE.sub(_macro_repl, data)
-    data = _LEGACY_CHOICE_RE.sub(_choice_repl, data)
-    return _LEGACY_EXPORTS_RE.sub(_exports_repl, data)
+    parts.append(data[copied:])
+    return "".join(parts)
 
 
 _SMI_V2_BOOTSTRAP_GRAMMAR = r"""
