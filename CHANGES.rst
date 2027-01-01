@@ -1,4 +1,10 @@
-.. current-version: 2.0.1 (managed by bump2version)
+.. current-version: 2.0.2 (managed by bump2version)
+
+Revision 2.0.2, released on Jan 01, 2027
+----------------------------------------
+
+- Fixed MIBs failing to compile or losing definitions when MACRO,
+  CHOICE or EXPORTS appears in a comment or a string.
 
 Revision 2.0.1, released on Dec 06, 2026
 ----------------------------------------
